@@ -7,3 +7,8 @@ __pycache__/
 secrets.py
 .DS_Store
 .ipynb_checkpoints/
+
+# training logs, resume checkpoints, superseded demo models
+*.log
+results/metrics/*.partial.csv
+results/models/s28_holdout/

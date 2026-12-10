@@ -20,13 +20,13 @@ EEG Headset -> Emotion Classifier -> Adaptive Environment -> User -> EEG Headset
 
 The user wears an EEG headset. The classifier reads brain signals and outputs an emotion state. That state drives an adaptive environment conditioned on what the user is actually feeling. The environment shifts, the user's emotional state changes, the classifier picks that up, and the loop continues.
 
-Phase 1 (this repository) is the classifier. Phase 2, currently in development, is the neural environment -- a fully local Streamlit interface that responds in real time to the decoded brain state.
+Phase 1 (this repository) is the classifier. Phase 2 is the neural environment -- a fully local Streamlit interface that responds in real time to the decoded brain state.
 
 ---
 
 ## Dataset: GAMEEMO
 
-GAMEEMO is a publicly available EEG emotion dataset collected by Karakas (2020).
+GAMEEMO is a publicly available EEG emotion dataset collected by Alakus, Gonen and Turkoglu (2020).
 
 - 28 subjects wore a 14-channel Emotiv EPOC EEG headset
 - Each subject played 4 video games, each designed to elicit a specific emotional response:
@@ -92,10 +92,10 @@ LOSO Cross-Subject Evaluation
 |-------|----------|----------|----------|---------|
 | XGBoost | Band Power | 0.403 | 0.377 | 0.666 |
 | XGBoost | Differential Entropy | 0.396 | 0.365 | 0.666 |
-| EEGNet | Raw epochs | in progress | in progress | in progress |
+| EEGNet | Raw epochs | **0.546** | **0.514** | **0.796** |
 | Chance baseline | -- | 0.250 | 0.250 | 0.500 |
 
-Chance baseline is 25% (4 classes, perfectly balanced dataset). All evaluation is cross-subject LOSO -- not within-subject. This distinction matters and is discussed in the next section.
+Chance baseline is 25% (4 classes, perfectly balanced dataset). EEGNet beats the best spectral-feature model by 14 accuracy points and 0.13 AUC, so learned temporal and spatial filters carry information that fixed band summaries throw away. Per-subject spread is wide (accuracy std 0.18), which is typical for cross-subject EEG. All evaluation is cross-subject LOSO -- not within-subject. This distinction matters and is discussed in the next section.
 
 ---
 
@@ -115,7 +115,7 @@ Both features are computed for each of the five canonical EEG frequency bands:
 | Beta | 13--30 Hz | Active thinking, focus, alertness, anxiety |
 | Gamma | 30--50 Hz | High-level processing, binding of sensory features, active engagement |
 
-Alpha suppression is a reliable marker of arousal and stress -- alpha power drops when the brain shifts from idle to engaged. Frontal alpha asymmetry (relative left vs. right frontal alpha) correlates with emotional valence. Gamma activity increases during active cognitive and emotional processing. These physiological relationships are why frequency-domain features generalize better than raw time-series for emotion classification.
+Alpha suppression is a reliable marker of arousal and stress -- alpha power drops when the brain shifts from idle to engaged. Frontal alpha asymmetry (relative left vs. right frontal alpha) correlates with emotional valence. Gamma activity increases during active cognitive and emotional processing. These relationships are why spectral features are the standard baseline. EEGNet's first layer learns its own band-pass filters, and on this dataset that beat the hand-built features.
 
 ---
 
@@ -125,19 +125,45 @@ This is the hard problem in EEG-based BCI. EEG signals vary substantially betwee
 
 Most published EEG emotion recognition work reports within-subject accuracy. Numbers like 80--90% appear frequently in the literature and are mostly artifacts of this evaluation choice. Cross-subject LOSO is the meaningful benchmark: it tests whether the model has learned something about the relationship between brain states and emotions in general, not just for one person.
 
-This project evaluates cross-subject only. The 40% accuracy from XGBoost baselines is lower than numbers often cited in papers, but it reflects a harder and more honest evaluation. Closing this gap -- through better features, domain adaptation, or subject-invariant representations -- is the central technical problem.
+This project evaluates cross-subject only. The 40% (XGBoost) and 55% (EEGNet) accuracies are lower than numbers often cited in papers, but they reflect a harder and more honest evaluation. Closing this gap -- through better features, domain adaptation, or subject-invariant representations -- is the central technical problem.
 
 ---
 
 ## Interpretability
 
-SHAP channel importance analysis and EEGNet spatial filter visualizations are in development (see `src/interpret.py`). The goal is to identify which electrodes and which frequency bands are driving classification, and to check whether the model's learned representations align with known neuroscience (frontal asymmetry for valence, temporal activity for arousal, etc.). Visualizations will include topographic maps of electrode importance overlaid on standard scalp diagrams.
+`src/interpret.py` asks which electrodes and frequency bands drive the decoders, and whether that matches known neuroscience.
+
+**SHAP on the XGBoost band-power model.** XGBoost's built-in TreeSHAP was run on a class-stratified sample of 4,000 epochs, with mean |SHAP| aggregated by band and channel:
+
+![SHAP topomaps](results/figures/shap_topomaps.png)
+
+- Beta (13--30 Hz) carries the most attribution, then gamma and delta. Alpha and theta contribute the least.
+- The strongest single features are beta at O2, gamma at T8 and beta at T8.
+- **Caveat:** high-frequency power at the temporal electrodes (T7/T8) sits right over the jaw and temporalis muscles, and is a textbook EMG artifact signature. The horror and comedy games plausibly produce more facial tension and laughter than the boring and calm ones, so part of what the baseline "decodes" may be muscle activity rather than cortical emotion. A follow-up would drop gamma, or the temporal channels, and measure how much accuracy survives.
+
+**EEGNet learned filters.** Spatial filters (depthwise conv weights) of the valence and arousal decoders are drawn as scalp topomaps, and the first-layer temporal kernels as frequency responses: `results/figures/eegnet_spatial_filters.png` and `results/figures/eegnet_temporal_filters.png`.
+
+![EEGNet temporal filters](results/figures/eegnet_temporal_filters.png)
+
+The first-layer kernels of both decoders peak in two places: theta (about 4 Hz) and beta (about 23 Hz). That lines up with the SHAP result, where beta carried the most attribution. The arousal decoder also keeps a kernel near 35 Hz, so the same EMG caveat applies to it.
 
 ---
 
-## Phase 2: Neural Environment (In Development)
+## Phase 2: Neural Environment
 
-Two parallel binary EEGNet decoders will classify valence (positive/negative) and arousal (calm/excited) independently from raw EEG. Together they define a position in Russell's 2D circumplex model of emotion. A Streamlit environment responds in real time to the decoded neural state.
+Two parallel binary EEGNet decoders classify valence (positive/negative) and arousal (calm/excited) independently from raw EEG (`scripts/train_dual_decoders.py`). The labels follow GAMEEMO's game quadrants: boring = low arousal/negative, calm = low arousal/positive, horror = high arousal/negative, funny = high arousal/positive. Together the two outputs define a position in Russell's 2D circumplex model of emotion.
+
+Both decoders are scored with the same 28-fold LOSO. Inside each fold, normalization statistics come from the training subjects only, and early stopping uses four whole held-out training subjects. A random epoch split would leak, because 2-second windows overlap by 50%.
+
+| Decoder | Accuracy | Macro F1 | AUC-ROC |
+|---------|----------|----------|---------|
+| Valence | 0.663 | 0.647 | 0.732 |
+| Arousal | **0.702** | **0.685** | **0.769** |
+| Chance | 0.500 | 0.500 | 0.500 |
+
+Both decoders beat chance for most held-out subjects (valence 26/28, arousal 25/28). Arousal is easier, which fits the quadrant design: horror and comedy versus a train simulator and a calm puzzle game differ more in engagement than in pleasantness. Spread across subjects is wide (accuracy std 0.12 valence, 0.17 arousal); S18 is above 0.90 on both, while a few subjects sit at or below chance. Per-subject numbers are in `results/metrics/dual_decoder_per_subject.csv`.
+
+The deployment models are trained on 27 subjects and leave out S18. `app/streamlit_demo.py` replays S18's recordings window by window, so the demo always shows a person the decoders have never seen. S18 was picked because the LOSO decoders read them well (0.90 valence, 0.92 arousal accuracy): each game lands in its own quadrant 80--88% of the time. A typical subject is noisier. An earlier version replayed S28 (about 0.55 to 0.59 accuracy), and nearly every window from every game came out as aversion. Each 2-second window updates a smoothed point on the circumplex, and the environment panel changes with the quadrant. Replay stands in for a live headset; a Lab Streaming Layer inlet producing the same (14, 256) windows would make it live.
 
 The aversion zone -- high arousal combined with negative valence -- is the neural signature of threat and discomfort. This is the closest non-invasive software approximation to the concept explored in Sword Art Online: a system that detects not what you do, but what your brain is experiencing. The NerveGear intercepts the brain's own signals. This project decodes them.
 
@@ -148,17 +174,21 @@ No external APIs. Fully local. The environment responds to brain signals alone.
 ## Setup and Reproduction
 
 ```bash
-git clone <repo>
+git clone https://github.com/chaeyoungwoon/eeg-emotion-decoder
+cd eeg-emotion-decoder
 conda create -n bci python=3.10
 conda activate bci
 pip install -r requirements.txt
 
 # Download GAMEEMO dataset -- see data/README.md for instructions
 
-python src/loader.py              # verify data loads correctly
-python src/features.py            # extract band power and DE features
-python src/models/baselines.py    # run XGBoost LOSO baselines
-python src/models/eegnet.py       # train EEGNet (MPS-accelerated on Apple Silicon)
+python src/loader.py                    # verify data loads correctly
+python src/features.py                  # extract band power and DE features
+python src/models/baselines.py          # run XGBoost LOSO baselines
+python src/models/eegnet.py             # 4-class EEGNet LOSO (MPS-accelerated on Apple Silicon)
+python scripts/train_dual_decoders.py   # valence/arousal LOSO + deployment models
+python src/interpret.py                 # SHAP + EEGNet filter figures
+streamlit run app/streamlit_demo.py     # Phase 2 demo
 ```
 
 Set `KMP_DUPLICATE_LIB_OK=TRUE` if you encounter library conflicts on macOS with MPS acceleration.
@@ -167,6 +197,6 @@ Set `KMP_DUPLICATE_LIB_OK=TRUE` if you encounter library conflicts on macOS with
 
 ## References
 
-- Karakas, M. A. (2020). *GAMEEMO EEG Dataset*. Mendeley Data. https://doi.org/10.17632/f4h3ddbdmf.1
+- Alakus, T. B., Gonen, M., & Turkoglu, I. (2020). Database for an emotion recognition system based on EEG signals and various computer games -- GAMEEMO. *Biomedical Signal Processing and Control*, 60, 101951. https://doi.org/10.1016/j.bspc.2020.101951 (data: https://doi.org/10.17632/b3pn4kwpmn.3)
 - Lawhern, V. J., Solon, A. J., Waytowich, N. R., Gordon, S. M., Hung, C. P., & Lance, B. J. (2018). EEGNet: A compact convolutional neural network for EEG-based brain-computer interfaces. *Journal of Neural Engineering*, 15(5), 056013.
 - Duan, R. N., Zhu, J. Y., & Lu, B. L. (2013). Differential entropy feature for EEG-based emotion classification. *2013 6th International IEEE/EMBS Conference on Neural Engineering (NER)*, 81--84.
