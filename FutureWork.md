@@ -14,11 +14,11 @@ GAMEEMO — 28 subjects, 4 classes (boring/calm/horror/funny), 14-channel EEG at
   - XGBoost + DE: acc=0.396, f1=0.365, auc=0.666
 - src/models/eegnet.py — 4-class LOSO done: acc=0.546, f1=0.514, auc=0.796
 - src/interpret.py — SHAP (XGBoost native pred_contribs) + EEGNet filter plots
-- scripts/train_dual_decoders.py — valence/arousal LOSO + deployment models (S28 held out)
+- scripts/train_dual_decoders.py — valence/arousal LOSO + deployment models (S18 held out for the demo)
 - app/streamlit_demo.py — Phase 2 replay demo
 
 ## Next steps
-1. Fill dual-decoder LOSO numbers into README
+1. Dual-decoder LOSO done: valence acc=0.663, auc=0.732; arousal acc=0.702, auc=0.769
 2. Ablation: drop gamma / T7-T8 to test the EMG-artifact hypothesis
 
 ## Environment
